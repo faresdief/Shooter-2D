@@ -1,6 +1,6 @@
 # Top Down Shooter (Shooter-2D)
 
-A canvas top-down arena shooter ported to a single self-contained `index.html` from the Godot "Top Down Template 2D" project. No build step, no external runtime dependencies: open the page and play.
+A browser-based canvas top-down arena shooter with keyboard, mouse, touch and gamepad controls, ported from the Godot "Top Down Template 2D" project. No build step: open the page and play.
 
 **Live demo:** https://faresdief.github.io/Shooter-2D/
 
