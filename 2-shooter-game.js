@@ -337,7 +337,7 @@ const held = new Set();                         // event.code => layout independ
 const pointer = { sx: W / 2 + 200, sy: H / 2, down: false };
 let paused = true, started = false, screen = 'menu', settingsFrom = 'menu', ui = [], hotAny = false;
 const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
-const settings = { mode: coarse ? 'phone' : 'pc', shake: true, diff: 1, lang: 'en', music: 1, look: 'hollow', zoom: true };
+const settings = { mode: coarse ? 'phone' : 'pc', shake: true, diff: 1, lang: 'en', music: 1, look: 'classic', zoom: true };
 const touches = new Map();
 const stick = { move: null, aim: null, fire: false, dash: false };
 const STICK_R = 70, DASH_BTN = { x: W - 96, y: 330, r: 46 };
@@ -1963,7 +1963,7 @@ misLoad();
 try { const dv = JSON.parse(localStorage.getItem('tds_daily') || '{}'); dailyBest = dv.d === daySeed() ? dv.s | 0 : 0; } catch (_) {}
 try { best = +localStorage.getItem('tds_best') || 0; unlocked = Math.max(1, +localStorage.getItem('tds_unlocked') || 1); } catch (_) {}
 try { const m = JSON.parse(localStorage.getItem('tds_meta')); if (m) { wallet = m.wallet | 0; Object.assign(meta, m.meta); Object.assign(ach, m.ach); tutStep = m.tut ? 3 : 0; } } catch (_) {}
-try { const s = JSON.parse(localStorage.getItem('tds_settings')); if (s) { if (s.mode) settings.mode = s.mode; settings.shake = s.shake !== false; settings.diff = s.diff == null ? 1 : s.diff; settings.lang = 'en'; settings.look = 'hollow'; settings.zoom = s.zoom !== false; settings.music = s.music == null ? 1 : s.music; muted = !!s.muted; } } catch (_) {}
+try { const s = JSON.parse(localStorage.getItem('tds_settings')); if (s) { if (s.mode) settings.mode = s.mode; settings.shake = s.shake !== false; settings.diff = s.diff == null ? 1 : s.diff; settings.lang = 'en'; settings.look = 'classic'; settings.zoom = s.zoom !== false; settings.music = s.music == null ? 1 : s.music; muted = !!s.muted; } } catch (_) {}
 // CrazyGames: players land straight in the first wave, no menu click needed.
 startGame(0);
 if (CG.ready) CG.ready.then(() => { try { if (CG.sdk && CG.sdk.environment !== 'disabled') CG.sdk.game.loadingStop(); } catch (_) {} });
