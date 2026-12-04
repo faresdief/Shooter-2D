@@ -226,7 +226,7 @@ function vnoise(x) {
 /* ------------------------------- canvas ------------------------------ */
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const AR = [['Shooter 2D', 'قاتل الساحة'], ['Hold the arena. Survive every wave.', 'احمِ الساحة وانجُ من كل موجة.'], ['Choose a level', 'اختر المستوى'],
+const AR = [['Shooter 2D Remastered', 'قاتل الساحة'], ['Hold the arena. Survive every wave.', 'احمِ الساحة وانجُ من كل موجة.'], ['Choose a level', 'اختر المستوى'],
   ['Wave clear! Choose an upgrade', 'انتهت الموجة! اختر ترقية'], ['You won! Endless mode unlocked', 'فزت! فُتح الوضع اللانهائي'], ['Level complete', 'اكتمل المستوى'],
   ['Endless mode', 'الوضع اللانهائي'], ['Next level', 'المستوى التالي'], ['Game Over', 'انتهت اللعبة'], ['Play again', 'العب مجددًا'], ['Main menu', 'القائمة الرئيسية'],
   ['Share score', 'شارك نتيجتك'], ['Achievements', 'الإنجازات'], ['Daily challenge', 'التحدي اليومي'], ['Settings', 'الإعدادات'], ['Paused', 'متوقف'], ['Resume', 'متابعة'],
@@ -1076,7 +1076,7 @@ function drawCharms() {
   button('Back', W / 2, 590, 240, 46, () => { screen = 'game'; });
 }
 function share() {
-  const txt = 'I reached level ' + (level + 1) + ' with ' + score + ' points in Shooter 2D!';
+  const txt = 'I reached level ' + (level + 1) + ' with ' + score + ' points in Shooter 2D Remastered!';
   Promise.resolve(navigator.share ? navigator.share({ text: txt }) : navigator.clipboard.writeText(txt)).catch(() => {});
   toast = { text: navigator.share ? 'Sharing score' : 'Score copied', until: performance.now() + 2500 };
 }
@@ -1630,7 +1630,7 @@ function drawOverlay() {
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = COLOR.ground;
   ctx.font = '700 52px ' + UI_FONT;
-  ctx.fillText('Shooter 2D', W / 2, 238);
+  ctx.fillText('Shooter 2D Remastered', W / 2, 238);
   ctx.fillStyle = COLOR.gun;
   ctx.font = '600 24px ' + UI_FONT;
   ctx.fillText(started ? 'Paused. Click to continue' : 'Click to play', W / 2, 288);
@@ -1715,7 +1715,7 @@ function render() {
   finishUI();
 }
 
-const BUILD = 'Shooter 2D - crazygames build 1';
+const BUILD = 'Shooter 2D Remastered - crazygames build 2';
 function finishUI() {
   if (screen === 'menu') { ctx.font = '12px ' + UI_FONT; ctx.fillStyle = 'rgba(233,216,166,0.4)'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText(BUILD, 14, H - 12); }
   if (toast && performance.now() < toast.until) {
@@ -1753,7 +1753,7 @@ function drawMenuBg() {
 }
 function drawMenu() {
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = COLOR.ground; ctx.font = '800 72px ' + UI_FONT; ctx.fillText('Shooter 2D', W / 2, 150);
+  ctx.fillStyle = COLOR.ground; ctx.font = '800 72px ' + UI_FONT; ctx.fillText('Shooter 2D Remastered', W / 2, 150);
   ctx.fillStyle = COLOR.gun; ctx.font = '21px ' + UI_FONT; ctx.fillText('Hold the arena. Survive every wave.', W / 2, 192);
   button('Story mode', W / 2, 244, 340, 46, openStory, 'primary');
   button('Arcade', W / 2, 298, 340, 46, () => { screen = 'levels'; }, 'primary'); button('Endless', W / 2 + 255, 298, 130, 46, startEndless);
