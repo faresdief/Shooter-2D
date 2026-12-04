@@ -321,6 +321,7 @@ try {
       try { CG.sdk.game.loadingStart(); } catch (_) {}
       const apply = s => { CG.sdkMuted = !!(s && s.muteAudio); };
       try { apply(CG.sdk.game.settings); CG.sdk.game.addSettingsChangeListener(apply); } catch (_) {}
+      try { const si = CG.sdk.user && CG.sdk.user.systemInfo; if (si && si.device && si.device.type) settings.mode = si.device.type === 'desktop' ? 'pc' : 'phone'; } catch (_) {}
     }).catch(() => { CG.sdk = null; });
   }
 } catch (_) { CG.sdk = null; }
@@ -337,6 +338,8 @@ const held = new Set();                         // event.code => layout independ
 const pointer = { sx: W / 2 + 200, sy: H / 2, down: false };
 let paused = true, started = false, screen = 'menu', settingsFrom = 'menu', ui = [], hotAny = false;
 const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+let wasdLabel = 'W A S D';                       // legend letters follow the user's keyboard layout (AZERTY etc.)
+try { if (navigator.keyboard && navigator.keyboard.getLayoutMap) navigator.keyboard.getLayoutMap().then(m => { const g = c => (m.get(c) || c.slice(3)).toUpperCase(); wasdLabel = g('KeyW') + ' ' + g('KeyA') + ' ' + g('KeyS') + ' ' + g('KeyD'); }); } catch (_) {}
 const settings = { mode: coarse ? 'phone' : 'pc', shake: true, diff: 1, lang: 'en', music: 1, look: 'classic', zoom: true };
 const touches = new Map();
 const stick = { move: null, aim: null, fire: false, dash: false };
@@ -395,7 +398,7 @@ window.addEventListener('keydown', e => {
   else if ((e.code === 'KeyE' || e.code === 'Space') && screen === 'game' && !paused) useNova();
   else if (e.code === 'KeyF' && screen === 'game' && !paused && nearMerchant()) openTrade();
   else if (state === 'upgrade' && /^Digit[123]$/.test(e.code)) pickUpgrade(+e.code[5] - 1);
-  else if ((e.code === 'KeyP' || e.code === 'Escape') && screen === 'game' && state === 'play') setPaused(!paused);
+  else if (e.code === 'KeyP' && screen === 'game' && state === 'play') setPaused(!paused);
   else if (paused) { initAudio(); }
   held.add(e.code);
 });
@@ -1696,7 +1699,7 @@ function render() {
   ctx.font = '13px ' + UI_FONT;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  if (settings.mode === 'pc') ctx.fillText('WASD move    Shift dash    E nova    Mouse aim    Hold left click to shoot    M ' + (muted ? 'unmute' : 'mute') + '    P pause', W / 2, 620);
+  if (settings.mode === 'pc') ctx.fillText(wasdLabel + ' move    Shift dash    E nova    Mouse aim    Hold left click to shoot    M ' + (muted ? 'unmute' : 'mute') + '    P pause', W / 2, 620);
 
   drawAtmos();
   if (level % 10 >= 7) drawNight();
@@ -1829,7 +1832,7 @@ function drawAch() {
 function drawTut() {
   if (tutStep >= 3 || paused || state !== 'play' || screen !== 'game') return;
   const pc = settings.mode === 'pc';
-  const txt = (pc ? ['Move with W A S D', 'Aim with the mouse and hold left click to shoot', 'Press Shift while moving to dash'] : ['Drag on the left side to move', 'Drag on the right side to aim and shoot', 'Tap Dash while moving'])[tutStep];
+  const txt = (pc ? ['Move with ' + wasdLabel, 'Aim with the mouse and hold left click to shoot', 'Press Shift while moving to dash'] : ['Drag on the left side to move', 'Drag on the right side to aim and shoot', 'Tap Dash while moving'])[tutStep];
   ctx.font = '600 20px ' + UI_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   const w = ctx.measureText(txt).width + 56;
   rr(W / 2 - w / 2, 520, w, 46, 23); ctx.fillStyle = 'rgba(0,18,25,0.85)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#0a9396'; ctx.stroke();
