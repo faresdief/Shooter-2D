@@ -226,7 +226,7 @@ function vnoise(x) {
 /* ------------------------------- canvas ------------------------------ */
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const AR = [['Top Down Shooter', 'قاتل الساحة'], ['Hold the arena. Survive every wave.', 'احمِ الساحة وانجُ من كل موجة.'], ['Choose a level', 'اختر المستوى'],
+const AR = [['Shooter 2D', 'قاتل الساحة'], ['Hold the arena. Survive every wave.', 'احمِ الساحة وانجُ من كل موجة.'], ['Choose a level', 'اختر المستوى'],
   ['Wave clear! Choose an upgrade', 'انتهت الموجة! اختر ترقية'], ['You won! Endless mode unlocked', 'فزت! فُتح الوضع اللانهائي'], ['Level complete', 'اكتمل المستوى'],
   ['Endless mode', 'الوضع اللانهائي'], ['Next level', 'المستوى التالي'], ['Game Over', 'انتهت اللعبة'], ['Play again', 'العب مجددًا'], ['Main menu', 'القائمة الرئيسية'],
   ['Share score', 'شارك نتيجتك'], ['Achievements', 'الإنجازات'], ['Daily challenge', 'التحدي اليومي'], ['Settings', 'الإعدادات'], ['Paused', 'متوقف'], ['Resume', 'متابعة'],
@@ -274,13 +274,8 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('dblclick', e => e.preventDefault());
 document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 resize(); setTimeout(resize, 300); setTimeout(resize, 1200);
-function goFull() {                                  // fullscreen + landscape lock (needs a tap; iPhone Safari only allows it for installed web apps)
-  const d = document.documentElement;
-  try { (d.requestFullscreen ? d.requestFullscreen() : Promise.reject()).then(() => { const o = window.screen.orientation; if (o && o.lock) o.lock('landscape').catch(() => {}); }).catch(() => {}); } catch (_) {}
-}
-document.getElementById('rotfs').onclick = goFull;
 const portraitMQ = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
-if (portraitMQ.addEventListener) portraitMQ.addEventListener('change', e => { if (e.matches && screen === 'game' && !NET.on) setPaused(true); resize(); });   // mobile browsers settle their toolbars a moment after load
+if (portraitMQ.addEventListener) portraitMQ.addEventListener('change', e => { if (e.matches && screen === 'game') setPaused(true); resize(); });   // mobile browsers settle their toolbars a moment after load
 
 /* -------------------------------- audio ------------------------------ */
 const AudioCtor = window.AudioContext || window.webkitAudioContext;
@@ -307,8 +302,7 @@ function initAudio() {                          // must be called from a user ge
   if (actx.state === 'suspended') actx.resume();
 }
 function play(name) {
-  if (NET.on && NET.host) NET.ev.push(name);
-  if (!actx || muted || !buffers[name]) return;
+  if (!actx || muted || CG.sdkMuted || !buffers[name]) return;
   if (actx.state === 'suspended') actx.resume();
   const src = actx.createBufferSource();
   src.buffer = buffers[name];
@@ -317,12 +311,33 @@ function play(name) {
   src.start();
 }
 
+/* ---------------- CrazyGames SDK v3: lifecycle events + platform audio mute ---------------- */
+const CG = { sdk: null, ready: null, sdkMuted: false, playing: false };
+try {
+  if (window.CrazyGames && window.CrazyGames.SDK) {
+    CG.sdk = window.CrazyGames.SDK;
+    CG.ready = CG.sdk.init().then(() => {
+      if (CG.sdk.environment === 'disabled') { CG.sdk = null; return; }
+      try { CG.sdk.game.loadingStart(); } catch (_) {}
+      const apply = s => { CG.sdkMuted = !!(s && s.muteAudio); };
+      try { apply(CG.sdk.game.settings); CG.sdk.game.addSettingsChangeListener(apply); } catch (_) {}
+    }).catch(() => { CG.sdk = null; });
+  }
+} catch (_) { CG.sdk = null; }
+function cgSync() {                                  // tell the platform when real gameplay starts and stops
+  if (!CG.sdk) return;
+  const playing = screen === 'game' && !paused && state === 'play';
+  if (playing === CG.playing) return;
+  CG.playing = playing;
+  try { playing ? CG.sdk.game.gameplayStart() : CG.sdk.game.gameplayStop(); } catch (_) {}
+}
+
 /* -------------------------------- input ------------------------------ */
 const held = new Set();                         // event.code => layout independent (works with Arabic keyboards)
 const pointer = { sx: W / 2 + 200, sy: H / 2, down: false };
 let paused = true, started = false, screen = 'menu', settingsFrom = 'menu', ui = [], hotAny = false;
 const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
-const settings = { mode: coarse ? 'phone' : 'pc', shake: true, diff: 1, lang: 'en', music: 1, look: 'classic', zoom: true };
+const settings = { mode: coarse ? 'phone' : 'pc', shake: true, diff: 1, lang: 'en', music: 1, look: 'hollow', zoom: true };
 const touches = new Map();
 const stick = { move: null, aim: null, fire: false, dash: false };
 const STICK_R = 70, DASH_BTN = { x: W - 96, y: 330, r: 46 };
@@ -332,7 +347,6 @@ function touchDown(e) {
   const p = toLogical(e);
   let role = p.x < W / 2 ? 'move' : 'aim';
   if (Math.hypot(p.x - DASH_BTN.x, p.y - DASH_BTN.y) < DASH_BTN.r + 16) role = 'dash';
-  else if (NET.on && Math.hypot(p.x - (W - 92), p.y - 30) < 26) { chatUI(); return; }
   else if (Math.hypot(p.x - (W - 40), p.y - 30) < 30) { setPaused(true); return; }
   else if (Math.hypot(p.x - NOVA_BTN.x, p.y - NOVA_BTN.y) < 56) { useNova(); return; }
   else if (nearMerchant() && Math.hypot(p.x - W / 2, p.y - 520) < 110) { openTrade(); return; }
@@ -372,13 +386,13 @@ function setPaused(p) {
   if (p) { saveMeta(); held.clear(); pointer.down = false; touches.clear(); stick.move = stick.aim = null; stick.fire = stick.dash = false; }
 }
 window.addEventListener('keydown', e => {
-  if (document.getElementById('guide').hidden === false || (e.target && e.target.tagName === 'INPUT')) return;                // typing in a dialog must not move the player
+  if (e.target && e.target.tagName === 'INPUT') return;
+  initAudio();
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   if (e.repeat) { held.add(e.code); return; }
   if (e.code === 'KeyM') muted = !muted;
   else if (e.code === 'KeyR' && state === 'over') reset();
   else if ((e.code === 'KeyE' || e.code === 'Space') && screen === 'game' && !paused) useNova();
-  else if (e.code === 'KeyT' && screen === 'game' && NET.on) chatUI();
   else if (e.code === 'KeyF' && screen === 'game' && !paused && nearMerchant()) openTrade();
   else if (state === 'upgrade' && /^Digit[123]$/.test(e.code)) pickUpgrade(+e.code[5] - 1);
   else if ((e.code === 'KeyP' || e.code === 'Escape') && screen === 'game' && state === 'play') setPaused(!paused);
@@ -400,7 +414,6 @@ canvas.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   updatePointer(e);
   initAudio();
-  if (coarse && !document.fullscreenElement) goFull();
   if (!(screen === 'game' && !paused && state === 'play')) {
     const b = ui.find(u => pointer.sx >= u.x && pointer.sx <= u.x + u.w && pointer.sy >= u.y && pointer.sy <= u.y + u.h);
     if (b) { blip(520, 0.06); b.fn(); }
@@ -573,9 +586,8 @@ function getPad() {                                  // the gamepad API throws w
 }
 let noiseBuf = null;
 function wsound(id) {
-  if (NET.on && NET.host && id !== 'pistol') NET.ev.push('w:' + id);                              // every weapon has its own synthesized sound
   if (id === 'pistol') return play('laser');
-  if (!actx || muted) return;
+  if (!actx || muted || CG.sdkMuted) return;
   const n = actx.currentTime, g = actx.createGain(), o = actx.createOscillator();
   g.connect(actx.destination);
   const env = (v, d) => { g.gain.setValueAtTime(v, n); g.gain.exponentialRampToValueAtTime(0.0001, n + d); };
@@ -591,7 +603,6 @@ function wsound(id) {
 }
 const nova = { cd: 0, fx: [] }, NOVA_BTN = { x: W - 96, y: 440 };
 function useNova() {                               // shockwave: damages and pushes nearby enemies, erases enemy bullets
-  if (NET.client) { NET.nova = true; return; }
   if (nova.cd > 0 || state !== 'play' || (story && !st.nova)) return;
   nova.cd = 12; award('nova'); cam.strength = 18; blip(180, 0.35, 'sawtooth');
   nova.fx.push({ x: player.x, y: player.y, t: 0 });
@@ -807,7 +818,7 @@ function respawn(p) { p.dead = false; p.hp = p.maxHp; p.inv = 2; p.rt = undefine
 function benchAll() { viewId = null; const s0 = player; player = P0; useRoom(st.bench); enterRoom(st.bench); player = s0; applyView(); }
 function simStep(dt) {                               // one frame of the room that is currently selected
   for (const p of players) if (!p.dead) { if (p === P0) updatePlayer(dt); else asPlayer(p, p.in || {}, () => { if (p.in && p.in.n) { p.in.n = false; useNova(); } updatePlayer(dt); }); }
-  updateEnemies(dt); updateBullets(dt); if (PVP.on) pvpStep(dt);
+  updateEnemies(dt); updateBullets(dt);
   for (const p of players) if (!p.dead) { const s0 = player; player = p; updatePickups(dt); player = s0; }
   updateEBullets(dt); updateParticles(dt);
   if (story) storyUpdate(dt);
@@ -1000,185 +1011,11 @@ function drawMap() {
     ctx.fillRect(W - 100 + x * 13, 4 + y * 8, 11, 6);
   }
 }
-/* ---------------- ONLINE, step 1: direct WebRTC links (up to 4 players), voice chat, ping ---------------- */
-const NET = { id: Math.random().toString(36).slice(2, 8), links: {}, mic: null, muted: false, room: '', host: false, status: 'Not connected', es: null, an: null, level: 0, hello: false, topic: '', on: false, client: false, me: 0, ev: [], nova: false, last: 0, room_: '' };
-const RTC_CFG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
-function waitIce(pc) {
-  return new Promise(res => {
-    if (pc.iceGatheringState === 'complete') return res();
-    const f = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', f); res(); } };
-    pc.addEventListener('icegatheringstatechange', f); setTimeout(res, 4000);
-  });
-}
-function makeLink(id, initiator) {
-  const pc = new RTCPeerConnection(RTC_CFG), link = { id, pc, dc: null, open: false, ping: -1, audio: null, state: 'new', t0: performance.now(), how: '', warned: false };
-  NET.links[id] = link;
-  if (initiator) { const tr = pc.addTransceiver('audio', { direction: 'sendrecv' }); link.sender = tr.sender; if (NET.mic) tr.sender.replaceTrack(NET.mic.getAudioTracks()[0]); }
-  pc.ontrack = e => { const a = new Audio(); a.srcObject = e.streams[0] || new MediaStream([e.track]); a.autoplay = true; link.audio = a; a.play().catch(() => {}); };
-  const bind = dc => { link.dc = dc; dc.onopen = () => { link.open = true; if (NET.on && NET.host && !link.player) addLate(link); }; dc.onclose = () => { link.open = false; }; dc.onmessage = e => onNet(link, e.data); };
-  if (initiator) bind(pc.createDataChannel('g', { ordered: false, maxRetransmits: 0 })); else pc.ondatachannel = e => bind(e.channel);
-  pc.onconnectionstatechange = () => { link.state = pc.connectionState; };
-  return link;
-}
-function adoptAudio(link) {                          // the answering side must reuse the audio line from the offer, or its mic is never sent
-  const tr = link.pc.getTransceivers().find(x => x.receiver.track && x.receiver.track.kind === 'audio');
-  if (tr) { tr.direction = 'sendrecv'; link.sender = tr.sender; if (NET.mic) tr.sender.replaceTrack(NET.mic.getAudioTracks()[0]); }
-}
-function onNet(link, raw) {                          // game messages will join ping/pong here in the next steps
-  let m; try { m = JSON.parse(raw); } catch (_) { return; }
-  if (m.t === 'ping') { if (link.open) link.dc.send(JSON.stringify({ t: 'pong', ts: m.ts })); }
-  else if (m.t === 'pong') link.ping = Math.round(performance.now() - m.ts);
-  else if (m.t === 'in') { if (link.player) link.player.in = Object.assign(link.player.in || {}, m.i, { n: (link.player.in && link.player.in.n) || m.i.n }); }
-  else if (m.t === 'st') applySnap(m);
-  else if (m.t === 'rdy') link.rdy = !!m.v;
-  else if (m.t === 'chat') { if (NET.host) { const n = NET.names[link.id] || link.id, t = String(m.m).slice(0, 80); chatAdd(n, t); relayChat(n, t, link); } else chatAdd(m.n, m.m); }
-  else if (m.t === 'trade') { if (NET.host && story) try { link.dc.send(JSON.stringify({ t: 'meta', m: meta, w: wallet })); } catch (_) {} }
-  else if (m.t === 'meta') { if (!NET.host && !NET.shop) { NET.shop = JSON.stringify(meta); Object.keys(meta).forEach(k => delete meta[k]); Object.assign(meta, m.m); wallet = m.w; shopFromGame = true; shopTab = 0; screen = 'shop'; setPaused(true); } }
-  else if (m.t === 'shop') { if (NET.host && story && m.m) { Object.assign(meta, m.m); if (typeof m.w === 'number') wallet = m.w; if (!(weapon.t > 0)) weapon.id = meta.eq; saveMeta(); } }
-  else if (m.t === 'kick') { if (!NET.host) leaveOnline('The host removed you'); }
-  else if (m.t === 'go') {                           // the host started a game: switch to guest mode
-    NET.rdy = false; NET.on = true; NET.client = true; NET.me = m.me; players.length = 1; story = m.mode === 'story'; tutStep = 3; screen = 'game'; started = true; setPaused(false);
-  }
-}
-async function linkHow(l) {                          // was this link made directly, or through a relay server?
-  try {
-    const st = await l.pc.getStats(); let sel = null;
-    st.forEach(r => { if (r.type === 'transport' && r.selectedCandidatePairId) sel = st.get(r.selectedCandidatePairId); });
-    if (!sel) st.forEach(r => { if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') sel = r; });
-    if (sel) { const a = st.get(sel.localCandidateId), b = st.get(sel.remoteCandidateId); l.how = (a && a.candidateType === 'relay') || (b && b.candidateType === 'relay') ? 'relay' : 'direct'; }
-  } catch (_) {}
-}
-setInterval(() => {
-  for (const k in NET.links) {
-    const l = NET.links[k];
-    if (l.open) { try { l.dc.send(JSON.stringify({ t: 'ping', ts: performance.now() })); } catch (_) {} if (!l.how) linkHow(l); }
-    else if (!l.warned && performance.now() - l.t0 > 25000) {       // do not leave people waiting forever: say what is going on
-      l.warned = true; NET.status = 'Could not connect. A network is blocking direct links. Add a free relay (Relay button) or try mobile data';
-      toast = { text: 'Connection failed. See the Relay button', until: performance.now() + 5000 };
-    }
-  }
-}, 1000);
-const slim = d => ({ type: d.type, sdp: d.sdp.split('\r\n').filter(l => !(l.indexOf('a=candidate') === 0 && / tcp /i.test(l))).join('\r\n') });
-// ---- matchmaking channel: Firebase Realtime Database (REST + streaming, no SDK). Empty FB_URL falls back to the public ntfy.sh
-let FB_URL = 'https://shooter-2d-a1e01-default-rtdb.firebaseio.com'; try { const o = localStorage.getItem('tds_fb'); if (o !== null) FB_URL = o; } catch (_) {}
-const SIG = FB_URL.replace(/\/+$/, '');
-function sigPost(topic, text) {
-  if (!SIG) return fetch('https://ntfy.sh/' + topic, { method: 'POST', body: text }).catch(() => {});
-  return fetch(SIG + '/tds/' + topic + '.json', { method: 'POST', body: JSON.stringify({ m: text }) }).then(r => r.json()).then(j => {
-    if (j && j.name) setTimeout(() => fetch(SIG + '/tds/' + topic + '/' + j.name + '.json', { method: 'DELETE' }).catch(() => {}), 20000);   // messages only live for 20 seconds
-  }).catch(() => {});
-}
-function sigSub(topic) {
-  if (!SIG) return new EventSource('https://ntfy.sh/' + topic + '/sse');
-  const o = { onopen: null, onmessage: null, onerror: null, ready: false }, seen = new Set(), es = new EventSource(SIG + '/tds/' + topic + '.json');
-  const deliver = (k, v) => { if (!v || typeof v.m !== 'string' || seen.has(k)) return; seen.add(k); if (o.onmessage) o.onmessage({ data: JSON.stringify({ message: v.m }) }); };
-  const on = e => {
-    let d; try { d = JSON.parse(e.data); } catch (_) { return; } if (!d || typeof d.path !== 'string') return;
-    if (!o.ready) { if (d.path === '/') { o.ready = true; if (d.data && typeof d.data === 'object') Object.keys(d.data).forEach(k => seen.add(k)); if (o.onopen) o.onopen({}); } return; }   // the first event is the old content: ignore it, then say we are ready
-    if (d.path === '/') { if (d.data && typeof d.data === 'object') Object.keys(d.data).forEach(k => deliver(k, d.data[k])); }
-    else if (d.path.indexOf('/', 1) < 0) deliver(d.path.slice(1), d.data);
-  };
-  es.addEventListener('put', on); es.addEventListener('patch', on); es.onerror = () => { if (o.onerror) o.onerror({}); };
-  o.close = () => es.close();
-  return o;
-}
-const pub = m => sigPost(NET.topic, JSON.stringify(Object.assign({ from: NET.id, nm: NET.name }, m)));
-async function offerTo(id) { const l = makeLink(id, true); await l.pc.setLocalDescription(await l.pc.createOffer()); await waitIce(l.pc); pub({ t: 'offer', to: id, sdp: slim(l.pc.localDescription) }); }
-function admit(id) { pub({ t: 'ok', who: id }); offerTo(id); NET.status = 'In room'; }
-async function sig(m) {                              // signaling over the free relay: offers, answers and the host's door policy
-  if (m.nm) NET.names[m.from] = m.nm;
-  if (m.t === 'hello') {                             // someone wants in: only the host decides
-    if (!NET.host) return;
-    if (NET.ban[m.from]) return pub({ t: 'deny', to: m.from, why: 'Removed by the host' });
-    const old = NET.links[m.from]; if (old && old.state !== 'failed' && old.state !== 'closed') return;
-    if (Object.keys(NET.links).length + 1 >= NET.opts.max) return pub({ t: 'deny', to: m.from, why: 'Room is full' });
-    if (NET.opts.pw) { const n = Math.random().toString(36).slice(2); NET.nonce[m.from] = n; return pub({ t: 'chal', to: m.from, n }); }
-    return admit(m.from);
-  }
-  if (m.t === 'chal') { pub({ t: 'auth', to: m.from, h: await sha(NET.pw + m.n) }); return; }
-  if (m.t === 'auth') {
-    if (!NET.host || !NET.nonce[m.from]) return;
-    const ok = (await sha(NET.opts.pw + NET.nonce[m.from])) === m.h; delete NET.nonce[m.from];
-    return ok ? admit(m.from) : pub({ t: 'deny', to: m.from, why: 'Wrong password' });
-  }
-  if (m.t === 'deny') { const why = m.why; closeNet(); NET.status = why; screen = 'rooms'; toast = { text: why, until: performance.now() + 3500 }; lobbyRefresh(); return; }
-  if (m.t === 'ok') { if (!NET.host && m.who !== NET.id && !NET.links[m.who] && Object.keys(NET.links).length < 3) offerTo(m.who); return; }   // other guests connect to the newcomer too (for voice)
-  if (m.t === 'offer') {
-    const l = NET.links[m.from] || makeLink(m.from, false); await l.pc.setRemoteDescription(m.sdp); adoptAudio(l);
-    await l.pc.setLocalDescription(await l.pc.createAnswer()); await waitIce(l.pc); pub({ t: 'answer', to: m.from, sdp: slim(l.pc.localDescription) });
-  } else if (m.t === 'answer') { const l = NET.links[m.from]; if (l && l.pc.signalingState === 'have-local-offer') await l.pc.setRemoteDescription(m.sdp); }
-}
-function closeNet() {
-  if (NET.host && NET.room && NET.opts.pub) lobbyPub({ t: 'gone', code: NET.room });
-  if (SIG && NET.host && NET.topic) fetch(SIG + '/tds/' + NET.topic + '.json', { method: 'DELETE' }).catch(() => {});
-  if (LB.hostEs) { LB.hostEs.close(); LB.hostEs = null; }
-  NET.nonce = {}; NET.names = {}; NET.host = false; NET.ban = {}; NET.chat = []; NET.rdy = false; PVP.on = false; endShop();
-  if (NET.es) NET.es.close();
-  NET.es = null; NET.hello = false; NET.room = ''; NET.status = 'Not connected'; NET.on = false; NET.client = false; ALL.length = 1; players = ALL; player = P0;
-  for (const k in NET.links) { try { NET.links[k].pc.close(); } catch (_) {} delete NET.links[k]; }
-}
-function joinRoom(code, host, pw) {
-  closeNet(); NET.room = code; NET.host = host; NET.pw = pw || ''; NET.topic = 'tdsq-' + code;
-  try { NET.es = sigSub(NET.topic); } catch (e) { NET.status = 'Room service unavailable. Use manual codes'; return; }
-  NET.es.onopen = () => { NET.status = host ? 'Waiting for players' : 'Joining...'; if (!NET.hello) { NET.hello = true; pub({ t: 'hello' }); } };
-  if (!host) setTimeout(() => { if (NET.room === code && !Object.keys(NET.links).length && NET.status === 'Joining...') NET.status = 'No answer from that room. It may have closed'; }, 9000);
-  NET.es.onerror = () => { if (!Object.keys(NET.links).length) NET.status = 'Room service not reachable. Use manual codes'; };
-  NET.es.onmessage = ev => { let m; try { m = JSON.parse(JSON.parse(ev.data).message); } catch (_) { return; } if (m.from !== NET.id && (!m.to || m.to === NET.id)) sig(m).catch(() => {}); };
-}
-async function manualOffer() { const l = makeLink('manual', true); await l.pc.setLocalDescription(await l.pc.createOffer()); await waitIce(l.pc); return btoa(JSON.stringify(l.pc.localDescription)); }
-async function manualAnswer(code) { const l = makeLink('manual', false); await l.pc.setRemoteDescription(JSON.parse(atob(code.trim()))); adoptAudio(l); await l.pc.setLocalDescription(await l.pc.createAnswer()); await waitIce(l.pc); return btoa(JSON.stringify(l.pc.localDescription)); }
-async function manualFinish(code) { await NET.links.manual.pc.setRemoteDescription(JSON.parse(atob(code.trim()))); }
-function showCode(title, code) { try { navigator.clipboard.writeText(code); } catch (_) {} window.prompt(title + ' (already copied)', code); }
-async function makeCode() { NET.status = 'Making code...'; NET.host = true; try { showCode('Send this code to your friend', await manualOffer()); NET.status = 'Waiting for the reply code. Then press Paste code'; } catch (e) { NET.status = 'Could not make a code'; } }
-async function pasteCode() {
-  const s = window.prompt('Paste the code you received'); if (!s) return;
-  try {
-    if (JSON.parse(atob(s.trim())).type === 'offer') { NET.status = 'Making reply code...'; NET.host = false; showCode('Send this reply code back', await manualAnswer(s)); NET.status = 'Waiting for your friend to finish'; }
-    else { await manualFinish(s); NET.status = 'Connecting...'; }
-  } catch (e) { NET.status = 'That code did not work'; }
-}
-async function enableMic() {
-  if (NET.mic) return;
-  try {
-    NET.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    for (const k in NET.links) if (NET.links[k].sender) NET.links[k].sender.replaceTrack(NET.mic.getAudioTracks()[0]);
-    const ac = new (window.AudioContext || window.webkitAudioContext)(); NET.an = ac.createAnalyser(); NET.an.fftSize = 256; ac.createMediaStreamSource(NET.mic).connect(NET.an);
-  } catch (e) { NET.status = 'Microphone blocked or not found'; }
-}
-function toggleMute() { NET.muted = !NET.muted; if (NET.mic) NET.mic.getAudioTracks().forEach(tr => { tr.enabled = !NET.muted; }); }
-function drawOnline() {
-  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = COLOR.ground; ctx.font = '700 40px ' + UI_FONT; ctx.fillText('Online', W / 2, 66);
-  button('Relay: ' + (NET.relay ? 'on' : 'off'), 150, 38, 230, 34, networkSetup, NET.relay ? 'on' : '');
-  ctx.fillStyle = COLOR.gun; ctx.font = '18px ' + UI_FONT; ctx.fillText((NET.opts.name ? NET.opts.name + '     ' : '') + NET.status + (NET.room ? '     Code: ' + NET.room : ''), W / 2, 100);
-  button('Room list', W / 2 - 130, 154, 240, 46, () => { closeNet(); screen = 'rooms'; lobbyRefresh(); }, 'primary');
-  button('Copy invite code', W / 2 + 130, 154, 240, 46, () => { try { navigator.clipboard.writeText(NET.room); } catch (_) {} if (NET.room) NET.status = 'Code copied: ' + NET.room; });
-  button(NET.mic ? 'Mic on' : 'Enable mic', W / 2 - 130, 210, 240, 46, enableMic, NET.mic ? 'on' : '');
-  button(NET.muted ? 'Unmute' : 'Mute', W / 2 + 130, 210, 240, 46, toggleMute, NET.muted ? 'primary' : '');
-  button('Make code', W / 2 - 130, 266, 240, 46, makeCode);
-  button('Paste code', W / 2 + 130, 266, 240, 46, pasteCode);
-  rr(W / 2 - 360, 318, 720, 202, 18); ctx.fillStyle = 'rgba(0,31,44,0.9)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(10,147,148,0.5)'; ctx.stroke();
-  ctx.textAlign = 'left'; ctx.fillStyle = COLOR.gun; ctx.font = '600 17px ' + UI_FONT; ctx.fillText('Players (' + (1 + Object.keys(NET.links).length) + '/4)', W / 2 - 336, 350);
-  if (NET.an) { const b = new Uint8Array(NET.an.fftSize); NET.an.getByteTimeDomainData(b); let s = 0; for (const v of b) s += (v - 128) ** 2; NET.level = Math.min(1, Math.sqrt(s / b.length) / 30); }
-  ctx.fillStyle = 'rgba(148,210,189,0.2)'; ctx.fillRect(W / 2 + 130, 340, 200, 8); ctx.fillStyle = NET.muted ? '#9b2226' : '#94d2bd'; ctx.fillRect(W / 2 + 130, 340, 200 * NET.level, 8);
-  ctx.fillStyle = COLOR.ground; ctx.font = '600 18px ' + UI_FONT; ctx.fillText('You  (' + (NET.name || NET.id) + ')   ' + (NET.host ? 'host' : ''), W / 2 - 336, 386);
-  Object.values(NET.links).forEach((l, i) => {
-    ctx.fillStyle = l.open ? '#94d2bd' : 'rgba(233,216,166,0.6)';
-    ctx.fillText((NET.names[l.id] || l.id) + '    ' + (l.open ? 'connected' + (l.how ? (l.how === 'relay' ? ' (relay)' : ' (direct)') : '') : l.state) + '    ' + (l.ping >= 0 ? l.ping + ' ms' : '...') + '    voice: ' + (l.audio ? 'ready' : '-') + (l.rdy ? '    READY' : ''), W / 2 - 336, 424 + i * 34);
-  });
-  ctx.textAlign = 'center';
-  const op = Object.values(NET.links).filter(l => l.open);
-  if (NET.host && op.length) {
-    button('PvP hearts: ' + PVP.hp, W - 150, 154, 230, 40, () => { PVP.hp = PVP.hp === 3 ? 5 : PVP.hp === 5 ? 8 : 3; });
-    button('PvP goal: ' + PVP.goal, W - 150, 210, 230, 40, () => { PVP.goal = PVP.goal === 3 ? 5 : PVP.goal === 5 ? 10 : 3; });
-    op.forEach((l, i) => button('Kick', W / 2 + 290, 418 + i * 34, 70, 28, () => kickLink(l)));
-    if (op.every(l => l.rdy)) { button('Arcade', W / 2 - 330, 548, 200, 44, () => startOnline('arcade'), 'primary'); button('Endless', W / 2 - 110, 548, 200, 44, () => startOnline('endless'), 'primary'); button('Story', W / 2 + 110, 548, 200, 44, () => startOnline('story'), 'primary'); button(op.length % 2 ? 'PvP ' + ((op.length + 1) >> 1) + 'v' + ((op.length + 1) >> 1) : 'PvP (2 or 4)', W / 2 + 330, 548, 200, 44, () => { if (op.length % 2) startOnline('pvp'); else NET.status = 'PvP needs 2 or 4 players'; }, op.length % 2 ? 'primary' : ''); }
-    else { ctx.fillStyle = COLOR.gun; ctx.font = '18px ' + UI_FONT; ctx.fillText('Waiting for everyone to press Ready (' + op.filter(l => l.rdy).length + '/' + op.length + ')', W / 2, 568); }
-  } else if (!NET.host && op.length) button(NET.rdy ? 'Ready  (tap to cancel)' : "I'm ready", W / 2, 548, 300, 44, () => setReady(!NET.rdy), NET.rdy ? 'on' : 'primary');
-  if (op.length) button('Chat', W / 2 + 260, 604, 140, 46, chatUI);
-
-  button('Disconnect and back', W / 2, 604, 300, 46, () => { closeNet(); screen = 'menu'; });
-}
+/* Online play (WebRTC rooms, voice chat, public lobby, leaderboard) was removed for the CrazyGames build:
+   platform rules do not allow external services or free-text names. These stubs keep the solo code simple. */
+const NET = { on: false, client: false, shop: null };
+const PVP = { on: false };
+function leaveOnline() {}
 function asPlayer(p, input, fn) {                    // run the single-player code for another player by swapping the globals it reads
   const sp = player, sm = settings.mode, ks = [...held], sx = pointer.sx, sy = pointer.sy, sd = pointer.down, mv = stick.move, ai = stick.aim, fi = stick.fire, da = stick.dash, po = padOK;
   player = p; settings.mode = 'pc'; padOK = false; held.clear();
@@ -1191,128 +1028,6 @@ function nearestAlive(e) {
   let b = null, d = 1e9;
   for (const p of players) if (!p.dead) { const q = Math.hypot(p.x - e.x, p.y - e.y); if (q < d) { d = q; b = p; } }
   return b || P0;
-}
-function startOnline(mode) {
-  PVP.on = false;
-  const ls = Object.values(NET.links).filter(l => l.open);
-  if (!ls.length) { NET.status = 'Nobody is connected yet'; return; }
-  ALL.length = 1; players = ALL; NET.on = true; NET.client = false;
-  if (mode === 'story') startStory(!hasStory()); else startGame(0);
-  ls.forEach((l, i) => { const p = mkPlayer(); p.sk = (meta.skin + i + 1) % SKINS.length; p.x = W / 2 + 50 * (i + 1); p.room = P0.room; p.safe = { x: p.x, y: p.y }; l.player = p; l.me = i + 1; ALL.push(p); });
-  if (mode === 'story') applyView();
-  if (mode === 'pvp') pvpStart();
-  if (mode === 'endless') endless = true;
-  ls.forEach(l => { l.rdy = false; try { l.dc.send(JSON.stringify({ t: 'go', mode, me: l.me })); } catch (_) {} });
-}
-function leaveOnline(msg) { closeNet(); screen = 'menu'; setPaused(true); if (msg) toast = { text: msg, until: performance.now() + 3500 }; }
-function snapFor(l) {                               // each guest is sent the room THEY are in
-  if (!story || !l.player.room) { const m = snap(); m.me = players.indexOf(l.player); return m; }
-  const keep = st.room, sp = players; useRoom(l.player.room); players = ALL.filter(q => q.room === l.player.room);
-  const m = snap(); m.me = players.indexOf(l.player);
-  useRoom(keep); players = sp; return m;
-}
-function snap() {
-  const ET = [], EI = {}, BT = [], BI = {};
-  const ei = e => { const a = [e.type, e.sc, e.col, e.text, e.max, e.elite ? 1 : 0], k = JSON.stringify(a); return k in EI ? EI[k] : (EI[k] = ET.push(a) - 1); };
-  const bi = b => { const a = [b.col, b.shape, b.hl, b.hw], k = JSON.stringify(a); return k in BI ? BI[k] : (BI[k] = BT.push(a) - 1); };
-  return { t: 'st', s: state, sc: score, w: wave, lv: level, st: story ? st.room : '', bn: bannerText, ba: banner, fl: flash, cs: cam.strength, co: combo, wl: wallet, wp: weapon.id, nc: nova.cd,
-    pv: PVP.on ? [PVP.s[0], PVP.s[1], PVP.over, PVP.goal] : 0, cr: crates.map(k => [k.x | 0, k.y | 0, k.hw, k.hh, k.bar ? 1 : 0]),
-    pl: players.map((p, i) => [p.x | 0, p.y | 0, +p.aim.toFixed(2), p.hp, p.maxHp, +p.sx.toFixed(2), +p.sy.toFixed(2), p.inv > 0 ? 1 : 0, p.dead ? 1 : 0, +p.rotScale.toFixed(2), p.dashCd, p === P0 ? meta.skin : p.sk]),
-    en: enemies.map(e => [e.x | 0, e.y | 0, ei(e), +e.hitT.toFixed(2), +e.wind.toFixed(2), e.dying ? 1 : 0, +e.dieT.toFixed(2), e.health, +e.animT.toFixed(2)]), et: ET,
-    bu: bullets.map(b => [b.x | 0, b.y | 0, +b.rot.toFixed(2), bi(b)]), bt: BT, eb: eBullets.map(b => [b.x | 0, b.y | 0]),
-    pk: pickups.map(k => [k.x | 0, k.y | 0, +k.t.toFixed(1), k.c || 0, k.w || '', k.shade ? 1 : 0]), nv: nova.fx.map(f => [f.x | 0, f.y | 0, +f.t.toFixed(2), f.r || 0]),
-    fx: fxs.map(f => [f.x | 0, f.y | 0, +f.t.toFixed(2), f.r || 0]), fa: fallers.map(f => [f.x | 0, f.y | 0, +f.t.toFixed(2)]), ev: NET.ev.splice(0) };
-}
-function applySnap(m) {
-  if (!NET.client) return;
-  PVP.on = !!m.pv; if (m.pv) { PVP.s = [m.pv[0], m.pv[1]]; PVP.over = m.pv[2]; PVP.goal = m.pv[3]; }
-  state = m.s; score = m.sc; wave = m.w; level = m.lv; combo = m.co; if (!NET.shop) wallet = m.wl; flash = m.fl; weapon.id = m.wp; nova.cd = m.nc;
-  cam.strength = Math.max(cam.strength, m.cs); if (m.ba > 0) { banner = m.ba; bannerText = m.bn; }
-  if (m.st) { story = true; st.room = m.st; st.seen[m.st] = 1; if (NET.room_ !== m.st) { NET.room_ = m.st; buildRoom(m.st); } } else { story = false; NET.room_ = ''; rocks.length = 0; pits.length = 0; }
-  crates.length = 0; m.cr.forEach(k => crates.push({ x: k[0], y: k[1], hw: k[2], hh: k[3], bar: k[4] ? true : undefined }));
-  while (players.length < m.pl.length) players.push(mkPlayer());
-  players.length = m.pl.length;
-  m.pl.forEach((a, i) => { const h0 = players[i].hp, px = players[i].x, py = players[i].y; Object.assign(players[i], { x: a[0], y: a[1], aim: a[2], hp: a[3], maxHp: a[4], sx: a[5], sy: a[6], inv: a[7] ? 1 : 0, dead: !!a[8], rotScale: a[9], dashCd: a[10], sk: a[11] }); if (i === m.me && PRED.on && !players[i].dead) { const ex = players[i].x - px, ey = players[i].y - py; if (Math.hypot(ex, ey) < 90) { players[i].x = px + ex * 0.35; players[i].y = py + ey * 0.35; } } if (h0 > a[3] && a[3] >= 0 && h0 <= a[4] + 1) { splat(a[0], a[1], 0, 0, 12, 46, 1); for (let k = 0; k < 3; k++) { const rt = Math.random() * 6.28; addBurst(PFX.blood, () => ({ x: a[0], y: a[1], rot: rt })); } } });
-  player = players[m.me >= 0 ? m.me : 0] || players[0];
-  const pd = enemies.filter(e => e.dying && e.gored); enemies.length = 0;
-  m.en.forEach(a => { const t = m.et[a[2]]; enemies.push({ x: a[0], y: a[1], type: t[0], sc: t[1], col: t[2], text: t[3], max: t[4], elite: !!t[5], hitT: a[3], wind: a[4], dying: !!a[5], dieT: a[6], health: a[7], animT: a[8], hw: 16 * t[1], hh: 24 * t[1] }); });
-  enemies.forEach(e => { if (!e.dying) return; e.gored = true; if (!pd.some(q => Math.hypot(q.x - e.x, q.y - e.y) < 40)) gore(e, { dx: 0, dy: 0 }); });   // guests see the same blood
-  bullets.length = 0; m.bu.forEach(a => { const t = m.bt[a[3]]; bullets.push({ x: a[0], y: a[1], rot: a[2], col: t[0], shape: t[1], hl: t[2], hw: t[3] }); });
-  eBullets.length = 0; m.eb.forEach(a => eBullets.push({ x: a[0], y: a[1] }));
-  pickups.length = 0; m.pk.forEach(a => pickups.push({ x: a[0], y: a[1], t: a[2], c: a[3] || undefined, w: a[4] || undefined, shade: !!a[5] }));
-  nova.fx.length = 0; m.nv.forEach(a => nova.fx.push({ x: a[0], y: a[1], t: a[2], r: a[3] || undefined }));
-  fxs.length = 0; m.fx.forEach(a => fxs.push({ x: a[0], y: a[1], t: a[2], r: a[3] || undefined }));
-  fallers.length = 0; m.fa.forEach(a => fallers.push({ x: a[0], y: a[1], t: a[2] }));
-  m.ev.forEach(n => { if (n.indexOf('w:') === 0) wsound(n.slice(2)); else play(n); });
-}
-function readInput() {                               // what a guest sends to the host
-  const k = c => held.has(c);
-  let l = k('KeyA') || k('ArrowLeft'), r = k('KeyD') || k('ArrowRight'), u = k('KeyW') || k('ArrowUp'), d = k('KeyS') || k('ArrowDown'), a = player.aim;
-  if (stick.move) { l = stick.move.x < -0.35; r = stick.move.x > 0.35; u = stick.move.y < -0.35; d = stick.move.y > 0.35; }
-  if (settings.mode === 'phone') { if (stick.aim) a = Math.atan2(stick.aim.y, stick.aim.x); } else a = Math.atan2(pointer.sy + cam.y - player.y, pointer.sx + cam.x - player.x);
-  const o = { l, r, u, d, a: +a.toFixed(3), f: !!(pointer.down || stick.fire), s: !!(k('ShiftLeft') || k('ShiftRight') || stick.dash), n: NET.nova };
-  NET.nova = false; return o;
-}
-function netTick() {                                 // 30 times a second: host sends the world, guests send their inputs
-  const now = performance.now(), gap = Object.values(NET.links).some(l => l.how === 'relay') ? 50 : 33;   // relayed links use less data
-  if (now - NET.last < gap) return; NET.last = now;
-  const ls = Object.values(NET.links);
-  if (NET.client) { const l = ls.find(x => x.open); if (!l) return leaveOnline('The host disconnected'); try { l.dc.send(JSON.stringify({ t: 'in', i: readInput() })); } catch (_) {} return; }
-  for (let i = ALL.length - 1; i >= 1; i--) { const l = ls.find(x => x.player === ALL[i]); if (l && !l.open) ALL.splice(i, 1); }
-  for (const l of ls) if (l.open && l.player) try { l.dc.send(JSON.stringify(snapFor(l))); } catch (_) {}
-}
-NET.ban = {}; NET.chat = []; NET.rdy = false;
-const hostLink = () => Object.values(NET.links).find(x => x.open);
-function chatAdd(n, m) { NET.chat.push({ n, m, t: performance.now() }); if (NET.chat.length > 30) NET.chat.shift(); }
-function relayChat(n, m, skip) { for (const k in NET.links) { const l = NET.links[k]; if (l.open && l !== skip) try { l.dc.send(JSON.stringify({ t: 'chat', n, m })); } catch (_) {} } }
-function sendChat(m) {
-  m = String(m || '').trim().slice(0, 80); if (!m) return;
-  if (!NET.host) { chatAdd(NET.name || 'Me', m); const l = hostLink(); if (l) try { l.dc.send(JSON.stringify({ t: 'chat', m })); } catch (_) {} return; }
-  chatAdd(NET.name || 'Host', m); relayChat(NET.name || 'Host', m, null);
-}
-function setReady(v) { NET.rdy = !!v; const l = hostLink(); if (l) try { l.dc.send(JSON.stringify({ t: 'rdy', v: NET.rdy })); } catch (_) {} }
-function kickLink(l) {
-  NET.ban[l.id] = 1; try { l.dc.send(JSON.stringify({ t: 'kick' })); } catch (_) {}
-  const i = ALL.indexOf(l.player); if (i > 0) ALL.splice(i, 1);
-  delete NET.links[l.id]; setTimeout(() => { try { l.pc.close(); } catch (_) {} }, 200);
-}
-async function chatUI() { const v = await showModal('Chat', [{ id: 'm', label: 'Message to the room', max: 80 }], 'Send'); if (v) sendChat(v.m); }
-function drawChat(x, y, fade) {
-  const now = performance.now(), L = NET.chat.filter(c => !fade || now - c.t < 9000).slice(-4);
-  ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.font = '14px ' + UI_FONT;
-  L.forEach((c, i) => { ctx.globalAlpha = fade ? Math.min(1, (9000 - (now - c.t)) / 1500) : 1; ctx.fillStyle = COLOR.gun; ctx.fillText(c.n + ': ' + c.m, x, y + i * 16, 260); });
-  ctx.restore();
-}
-const PVP = { on: false, s: [0, 0], goal: 5, over: 0, t: 0, hp: 5 }, TEAMC = ['#ca6702', '#0a9396'], TEAMN = ['ORANGE', 'TEAL'];
-const teamOf = p => Math.max(0, players.indexOf(p)) % 2;
-function pvpSpawn(p, i) { const t = i % 2; Object.assign(p, { x: t ? 950 : 200, y: H / 2 + (i < 2 ? -60 : 60), hp: PVP.hp, maxHp: PVP.hp, dead: false, rt: undefined, inv: 1.5 }); p.safe = { x: p.x, y: p.y }; }
-function pvpStart() { PVP.on = true; PVP.s = [0, 0]; PVP.over = 0; enemies.length = 0; bullets.length = 0; state = 'play'; ALL.forEach((p, i) => pvpSpawn(p, i)); }
-function pvpHit(q, o) {
-  if (q.inv > 0 || q.dead || PVP.over) return;
-  q.hp--; q.inv = 0.7; play('hit'); splat(q.x, q.y, 0, 0, 10, 40, 1);
-  if (q.hp > 0) return;
-  q.dead = true; q.hp = 0; q.rt = 3; const t = teamOf(o); PVP.s[t]++;
-  if (PVP.s[t] >= PVP.goal) { PVP.over = t + 1; PVP.t = 5; bannerText = TEAMN[t] + ' TEAM WINS'; banner = 4; }
-}
-function pvpStep(dt) {
-  for (let i = bullets.length - 1; i >= 0; i--) { const b = bullets[i]; if (!b.own) continue; const t = teamOf(b.own); for (const q of players) if (!q.dead && teamOf(q) !== t && Math.hypot(b.x - q.x, b.y - q.y) < 20) { pvpHit(q, b.own); bullets.splice(i, 1); break; } }
-  players.forEach((p, i) => { if (p.dead && p.rt !== undefined && (p.rt -= dt) <= 0 && !PVP.over) pvpSpawn(p, i); });
-  if (PVP.over && (PVP.t -= dt) <= 0) pvpStart();
-}
-function drawPvp() {
-  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.font = '700 24px ' + UI_FONT;
-  ctx.fillStyle = TEAMC[0]; ctx.fillText(PVP.s[0], W / 2 - 60, 38); ctx.fillStyle = TEAMC[1]; ctx.fillText(PVP.s[1], W / 2 + 60, 38);
-  ctx.fillStyle = COLOR.gun; ctx.font = '14px ' + UI_FONT; ctx.fillText('first to ' + PVP.goal + (PVP.over ? '' : '   you: ' + TEAMN[teamOf(player)]), W / 2, 38); ctx.restore();
-}
-const PRED = { on: true };
-function predictMove(dt) {
-  const p = player; if (!PRED.on || !p || p.dead || state !== 'play' || paused || screen !== 'game') return;
-  let ix = (held.has('KeyD') || held.has('ArrowRight') ? 1 : 0) - (held.has('KeyA') || held.has('ArrowLeft') ? 1 : 0), iy = (held.has('KeyS') || held.has('ArrowDown') ? 1 : 0) - (held.has('KeyW') || held.has('ArrowUp') ? 1 : 0);
-  let len = Math.hypot(ix, iy); if (stick.move) { ix = stick.move.x; iy = stick.move.y; len = 1; }
-  if (!len) return;
-  p.x += ix / len * CFG.playerSpeed * dt; p.y += iy / len * CFG.playerSpeed * dt;
-  p.x = clamp(p.x, ARENA.l + PLAYER_HALF_W, ARENA.r - PLAYER_HALF_W); p.y = clamp(p.y, ARENA.t + PLAYER_HALF_H, ARENA.b - PLAYER_HALF_H);
-  pushOut(p, PLAYER_HALF_W - 4, PLAYER_HALF_H - 4);
 }
 // ---- endless mode: waves never end, every 3rd wave the level (and so the difficulty) goes up, a boss every 10 waves
 let endless = false;
@@ -1357,193 +1072,8 @@ function drawCharms() {
   });
   button('Back', W / 2, 590, 240, 46, () => { screen = 'game'; });
 }
-// ---- merchant for guests: the host's wallet and shop are shown to the guest, and every purchase is sent back
-function endShop() { if (!NET.shop) return; const r = JSON.parse(NET.shop); NET.shop = null; Object.keys(meta).forEach(k => delete meta[k]); Object.assign(meta, r); }
-const _openTrade0 = openTrade;
-openTrade = function () { if (NET.client) { const l = hostLink(); if (l) try { l.dc.send(JSON.stringify({ t: 'trade' })); } catch (_) {} return; } _openTrade0(); };
-const _render0 = render; render = function () { _render0(); if (NET.shop && screen !== 'shop') endShop(); if (PVP.on && screen === 'game') drawPvp(); if (NET.on && screen === 'game' && settings.mode === 'phone') { ctx.save(); ctx.fillStyle = 'rgba(0,18,25,0.35)'; ctx.beginPath(); ctx.arc(W - 92, 30, 20, 0, 7); ctx.fill(); ctx.fillStyle = COLOR.gun; ctx.font = '600 12px ' + UI_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('Chat', W - 92, 31); ctx.restore(); } if (screen === 'game' && NET.on) drawChat(72, 600, true); else if (screen === 'online') drawChat(16, 150, false); };
-function clientUpdate(dt) { predictMove(dt); updateParticles(dt); updateCamera(dt); }
-function drawWait() {
-  ctx.fillStyle = 'rgba(0,18,25,0.78)'; ctx.fillRect(0, 0, W, H); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = COLOR.ground; ctx.font = '600 30px ' + UI_FONT; ctx.fillText('The host is choosing...', W / 2, 300);
-  ctx.fillStyle = COLOR.gun; ctx.font = '18px ' + UI_FONT; ctx.fillText(state === 'upgrade' ? 'Picking an upgrade' : state === 'over' ? 'Game over' : 'Please wait', W / 2, 345);
-}
-/* ---------------- PUBLIC LOBBY: a live list of open rooms (no server: rooms answer "who is there?" on a shared channel) ---------------- */
-NET.name = (() => { try { return localStorage.getItem('tds_name') || ''; } catch (_) { return ''; } })();
-NET.names = {}; NET.nonce = {}; NET.pw = ''; NET.opts = { name: '', max: 4, pw: '', pub: true };
-const LOBBY_TOPIC = 'tdsq-lobby1', LB = { rooms: {}, es: null, hostEs: null, tries: 0, last: 0, status: '' };
-const lobbyPub = m => sigPost(LOBBY_TOPIC, JSON.stringify(m));
-async function sha(s) {
-  try { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join(''); }
-  catch (_) { let h = 5381; for (const c of s) h = (h * 33 + c.charCodeAt(0)) | 0; return 'x' + h; }
-}
-const roomInfo = () => ({ code: NET.room, name: NET.opts.name, host: NET.name || 'Player', mode: NET.on ? (story ? 'Story' : 'Arcade') : 'Waiting', n: 1 + Object.values(NET.links).filter(l => l.open).length, max: NET.opts.max, lock: !!NET.opts.pw });
-function lobbyOpen(isHost) {
-  const key = isHost ? 'hostEs' : 'es'; if (LB[key]) return;
-  try { LB[key] = sigSub(LOBBY_TOPIC); } catch (_) { LB.status = 'Lobby service unavailable'; return; }
-  LB[key].onopen = () => { if (!isHost) { LB.last = performance.now(); lobbyPub({ t: 'who', from: NET.id }); } };
-  LB[key].onerror = () => { if (!isHost && !Object.keys(LB.rooms).length) LB.status = 'Lobby unreachable. You can still use a room code or manual codes'; };
-  LB[key].onmessage = ev => {
-    let m; try { m = JSON.parse(JSON.parse(ev.data).message); } catch (_) { return; }
-    if (m.t === 'who' && NET.host && NET.room && NET.opts.pub && m.from !== NET.id) lobbyPub({ t: 'here', from: NET.id, room: roomInfo() });
-    else if (m.t === 'here' && m.room && m.from !== NET.id) LB.rooms[m.room.code] = Object.assign(m.room, { seen: performance.now() });
-    else if (m.t === 'gone') delete LB.rooms[m.code];
-  };
-}
-function lobbyRefresh() { LB.status = ''; LB.tries = 0; LB.last = performance.now(); if (!LB.es) lobbyOpen(false); else lobbyPub({ t: 'who', from: NET.id }); }
-function showModal(title, fields, okLabel) {         // a small styled HTML dialog; resolves with the field values, or null if cancelled
-  return new Promise(res => {
-    const ov = document.createElement('div'); ov.className = 'ov'; const box = document.createElement('div'); box.className = 'box';
-    const h = document.createElement('h2'); h.textContent = title; box.appendChild(h); const vals = {};
-    fields.forEach(f => {
-      const row = document.createElement('div'); row.className = 'row'; const lb = document.createElement('label'); lb.textContent = f.label; row.appendChild(lb);
-      if (f.type === 'seg') {
-        const seg = document.createElement('div'); seg.className = 'seg'; vals[f.id] = f.value;
-        f.options.forEach(o => { const b = document.createElement('button'); b.type = 'button'; b.textContent = o[1]; b.className = o[0] === f.value ? 'on' : ''; b.onclick = () => { vals[f.id] = o[0]; [...seg.children].forEach(c => { c.className = ''; }); b.className = 'on'; }; seg.appendChild(b); });
-        row.appendChild(seg);
-      } else {
-        const i = document.createElement('input'); i.type = 'text'; i.placeholder = f.placeholder || ''; i.maxLength = f.max || 24; i.value = f.value || ''; i.autocomplete = 'off';
-        i.oninput = () => { vals[f.id] = i.value; }; vals[f.id] = i.value; f.el = i; row.appendChild(i);
-      }
-      box.appendChild(row);
-    });
-    const bar = document.createElement('div'); bar.className = 'bar'; const cancel = document.createElement('button'); cancel.textContent = 'Cancel';
-    const ok = document.createElement('button'); ok.textContent = okLabel || 'OK'; ok.className = 'pri'; const done = v => { ov.remove(); res(v); };
-    cancel.onclick = () => done(null); ok.onclick = () => done(vals);
-    ov.onkeydown = e => { if (e.key === 'Enter') ok.click(); if (e.key === 'Escape') cancel.click(); };
-    bar.appendChild(cancel); bar.appendChild(ok); box.appendChild(bar); ov.appendChild(box); document.body.appendChild(ov);
-    const first = fields.find(f => f.el); if (first) first.el.focus();
-  });
-}
-async function editName() {
-  const v = await showModal('Your name', [{ id: 'n', label: 'Shown to the other players', value: NET.name || 'Player' + (100 + (Math.random() * 900 | 0)), max: 14 }], 'Save');
-  if (!v) return; NET.name = v.n.trim() || 'Player'; try { localStorage.setItem('tds_name', NET.name); } catch (_) {}
-}
-async function openOnline() { if (!NET.name) { await editName(); if (!NET.name) return; } screen = 'rooms'; lobbyRefresh(); }
-function hostRoom(o) {
-  const code = Math.random().toString(36).slice(2, 7).toUpperCase(); NET.opts = o;
-  if (LB.es) { LB.es.close(); LB.es = null; }
-  joinRoom(code, true);
-  if (o.pub) { lobbyOpen(true); setTimeout(() => lobbyPub({ t: 'here', from: NET.id, room: roomInfo() }), 600); }
-  screen = 'online';
-}
-async function createRoomUI() {
-  const v = await showModal('Create a room', [
-    { id: 'name', label: 'Room name', value: (NET.name || 'Player') + "'s room", max: 24 },
-    { id: 'max', label: 'Players', type: 'seg', options: [[2, '2'], [3, '3'], [4, '4']], value: 4 },
-    { id: 'vis', label: 'Who can see it', type: 'seg', options: [['pub', 'Public list'], ['priv', 'Code only']], value: 'pub' },
-    { id: 'pw', label: 'Password (optional)', placeholder: 'Leave empty for no password', max: 16 }], 'Create');
-  if (v) hostRoom({ name: v.name.trim() || 'Room', max: +v.max, pw: v.pw.trim(), pub: v.vis === 'pub' });
-}
-async function joinListed(r) {
-  if (r.n >= r.max) { LB.status = 'That room is full'; return; }
-  let pw = '';
-  if (r.lock) { const v = await showModal('This room has a password', [{ id: 'pw', label: r.name, placeholder: 'Password', max: 16 }], 'Join'); if (!v) return; pw = v.pw.trim(); }
-  if (LB.es) { LB.es.close(); LB.es = null; }
-  NET.opts = { name: r.name, max: r.max, pw: '', pub: false }; joinRoom(r.code, false, pw); screen = 'online';
-}
-async function joinByCode() {
-  const v = await showModal('Join with a code', [{ id: 'c', label: 'Room code', placeholder: 'ABCDE', max: 8 }, { id: 'pw', label: 'Password (if it has one)', placeholder: 'Optional', max: 16 }], 'Join');
-  if (!v || !v.c.trim()) return;
-  if (LB.es) { LB.es.close(); LB.es = null; }
-  NET.opts = { name: '', max: 4, pw: '', pub: false }; joinRoom(v.c.trim().toUpperCase(), false, v.pw.trim()); screen = 'online';
-}
-const BASE_ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
-NET.relay = 0; NET.relayApp = ''; NET.relayKey = '';
-async function loadRelay() {
-  let list = null; const app = (NET.relayApp || '').trim();
-  try {
-    if (app.charAt(0) === '[') list = JSON.parse(app);                                             // advanced: a pasted list of ICE servers
-    else if (app && NET.relayKey) list = await (await fetch('https://' + app + '.metered.live/api/v1/turn/credentials?apiKey=' + encodeURIComponent(NET.relayKey.trim()))).json();
-  } catch (_) { list = null; }
-  if (Array.isArray(list) && list.length) {
-    RTC_CFG.iceServers = BASE_ICE.concat(list); NET.relay = list.length;
-    try { localStorage.setItem('tds_ice', JSON.stringify(list)); localStorage.setItem('tds_relay', JSON.stringify({ app: NET.relayApp, key: NET.relayKey })); } catch (_) {}
-    toast = { text: 'Relay ready (' + list.length + ' servers)', until: performance.now() + 3000 };
-  } else toast = { text: 'Could not load the relay. Check the app name and key', until: performance.now() + 4500 };
-}
-async function networkSetup() {
-  const v = await showModal('Relay server', [
-    { id: 'app', label: 'Free relay from metered.ca: your app name (the xxx in xxx.metered.live)', value: NET.relayApp, max: 4000 },
-    { id: 'key', label: 'API key', value: NET.relayKey, max: 80 }], 'Save');
-  if (!v) return;
-  NET.relayApp = v.app.trim(); NET.relayKey = v.key.trim();
-  if (!NET.relayApp) { RTC_CFG.iceServers = BASE_ICE.slice(); NET.relay = 0; try { localStorage.removeItem('tds_ice'); localStorage.removeItem('tds_relay'); } catch (_) {} return; }
-  await loadRelay();
-}
-try {
-  const ice = JSON.parse(localStorage.getItem('tds_ice') || 'null'), rl = JSON.parse(localStorage.getItem('tds_relay') || 'null');
-  if (rl) { NET.relayApp = rl.app || ''; NET.relayKey = rl.key || ''; }
-  if (Array.isArray(ice) && ice.length) { RTC_CFG.iceServers = BASE_ICE.concat(ice); NET.relay = ice.length; }
-} catch (_) {}
-if (NET.relayApp && NET.relayApp.charAt(0) !== '[') loadRelay();                                   // refresh the credentials in the background
-function addLate(l) {                                // someone joined a game that is already running
-  const p = mkPlayer(); p.sk = (meta.skin + ALL.length) % SKINS.length; p.room = P0.room; p.x = P0.x + rand(-40, 40); p.y = P0.y + rand(-40, 40); p.safe = { x: p.x, y: p.y };
-  l.player = p; ALL.push(p); if (PVP.on) pvpSpawn(p, ALL.length - 1); try { l.dc.send(JSON.stringify({ t: 'go', mode: story ? 'story' : 'arcade', me: ALL.length - 1 })); } catch (_) {}
-}
-function drawRooms() {
-  const now = performance.now();
-  if (now - LB.last > 10000 && LB.tries < 6 && LB.es) { LB.tries++; LB.last = now; lobbyPub({ t: 'who', from: NET.id }); }   // auto refresh for a minute, then press Refresh
-  for (const k in LB.rooms) if (LB.rooms[k].seen < LB.last && now - LB.last > 3500) delete LB.rooms[k];
-  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = COLOR.ground; ctx.font = '700 38px ' + UI_FONT; ctx.fillText('Online rooms', W / 2, 66);
-  ctx.fillStyle = COLOR.gun; ctx.font = '17px ' + UI_FONT; ctx.fillText(LB.status || 'Pick a room to join, or create your own', W / 2, 96);
-  button('Name: ' + (NET.name || '?'), W - 150, 38, 230, 34, editName);
-  button('Relay: ' + (NET.relay ? 'on' : 'off'), 150, 38, 230, 34, networkSetup, NET.relay ? 'on' : '');
-  button('Create room', W / 2 - 250, 144, 230, 46, createRoomUI, 'primary');
-  button('Join with code', W / 2, 144, 230, 46, joinByCode);
-  button('Refresh', W / 2 + 250, 144, 230, 46, lobbyRefresh);
-  rr(W / 2 - 390, 186, 780, 372, 18); ctx.fillStyle = 'rgba(0,31,44,0.9)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(10,147,148,0.5)'; ctx.stroke();
-  const list = Object.values(LB.rooms).sort((a, b) => b.n - a.n).slice(0, 6);
-  if (!list.length) { ctx.fillStyle = 'rgba(233,216,166,0.6)'; ctx.font = '19px ' + UI_FONT; ctx.textAlign = 'center'; ctx.fillText(LB.es ? 'Looking for rooms...  none yet. Create one!' : 'No rooms found', W / 2, 372); }
-  list.forEach((r, i) => {
-    const y = 226 + i * 58, full = r.n >= r.max;
-    rr(W / 2 - 372, y - 24, 744, 50, 14); ctx.fillStyle = 'rgba(10,147,148,0.14)'; ctx.fill();
-    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = COLOR.ground; ctx.font = '700 19px ' + UI_FONT; ctx.fillText((r.lock ? '[locked]  ' : '') + r.name, W / 2 - 352, y - 8);
-    ctx.fillStyle = COLOR.gun; ctx.font = '14px ' + UI_FONT; ctx.fillText('host ' + r.host + '   ' + r.mode, W / 2 - 352, y + 12);
-    ctx.textAlign = 'right'; ctx.fillStyle = full ? '#9b2226' : '#94d2bd'; ctx.font = '700 20px ' + UI_FONT; ctx.fillText(r.n + '/' + r.max, W / 2 + 200, y + 1);
-    button(full ? 'Full' : 'Join', W / 2 + 296, y + 1, 120, 38, full ? () => {} : () => joinListed(r), full ? '' : 'primary');
-  });
-  button('Back', W / 2, 604, 240, 46, () => { if (LB.es) { LB.es.close(); LB.es = null; } screen = 'menu'; });
-}
-// ---- online leaderboard: one public list of the top scores in the same Firebase database (/tds-scores, create-only, see database.rules.json)
-const SB = { rows: null, status: '', posted: false, busy: false };
-async function sbLoad() {
-  if (!SIG) { SB.status = 'Leaderboard needs the online service'; return; }
-  SB.status = 'Loading...'; SB.rows = null;
-  try {
-    const j = await (await fetch(SIG + '/tds-scores.json?orderBy=%22s%22&limitToLast=10')).json();
-    SB.rows = Object.values(j || {}).filter(r => r && typeof r.n === 'string' && typeof r.s === 'number').sort((a, b) => b.s - a.s).slice(0, 10);
-    SB.status = SB.rows.length ? '' : 'No scores yet. Be the first!';
-  } catch (_) { SB.rows = null; SB.status = 'Could not load the leaderboard'; }
-}
-async function sbPost() {
-  if (SB.busy || SB.posted || !SIG || !(score > 0)) return;
-  if (!NET.name) { await editName(); if (!NET.name) return; }
-  SB.busy = true;
-  try {
-    const r = await fetch(SIG + '/tds-scores.json', { method: 'POST', body: JSON.stringify({ n: NET.name.slice(0, 14), s: Math.min(Math.floor(score), 10000000), t: { '.sv': 'timestamp' } }) });
-    if (!r.ok) throw 0; SB.posted = true; toast = { text: 'Score posted', until: performance.now() + 2500 };
-  } catch (_) { toast = { text: 'Could not post the score', until: performance.now() + 3000 }; }
-  SB.busy = false;
-}
-function openBoard() { screen = 'board'; sbLoad(); }
-function drawBoard() {
-  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = COLOR.ground; ctx.font = '700 40px ' + UI_FONT; ctx.fillText('Leaderboard', W / 2, 96);
-  ctx.fillStyle = COLOR.gun; ctx.font = '17px ' + UI_FONT; ctx.fillText('Top 10 scores, all modes', W / 2, 124);
-  if (SB.status) { ctx.fillStyle = 'rgba(233,216,166,0.7)'; ctx.font = '20px ' + UI_FONT; ctx.fillText(SB.status, W / 2, 330); }
-  (SB.rows || []).forEach((r, i) => {
-    const y = 170 + i * 40, mine = NET.name && r.n === NET.name;
-    rr(W / 2 - 300, y - 17, 600, 34, 12); ctx.fillStyle = mine ? 'rgba(238,155,0,0.22)' : 'rgba(10,147,148,0.14)'; ctx.fill();
-    ctx.textBaseline = 'middle'; ctx.fillStyle = i < 3 ? '#ee9b00' : COLOR.ground; ctx.font = '700 19px ' + UI_FONT;
-    ctx.textAlign = 'left'; ctx.fillText(String(i + 1), W / 2 - 280, y); ctx.font = '600 19px ' + UI_FONT; ctx.fillText(r.n, W / 2 - 235, y);
-    ctx.textAlign = 'right'; ctx.fillText(String(r.s), W / 2 + 280, y);
-  });
-  button('Refresh', W / 2 - 130, 604, 220, 46, sbLoad); button('Back', W / 2 + 130, 604, 220, 46, () => { screen = 'menu'; });
-}
 function share() {
-  const txt = 'I reached level ' + (level + 1) + ' with ' + score + ' points in Top Down Shooter!';
+  const txt = 'I reached level ' + (level + 1) + ' with ' + score + ' points in Shooter 2D!';
   Promise.resolve(navigator.share ? navigator.share({ text: txt }) : navigator.clipboard.writeText(txt)).catch(() => {});
   toast = { text: navigator.share ? 'Sharing score' : 'Score copied', until: performance.now() + 2500 };
 }
@@ -1557,9 +1087,9 @@ const ACH = [
   { id: 'first', n: 'First blood', d: 'Defeat your first enemy' }, { id: 'combo5', n: 'On a roll', d: 'Reach a x5 combo' },
   { id: 'boss', n: 'Boss slayer', d: 'Defeat a boss' }, { id: 'mega', n: 'Giant killer', d: 'Defeat a giant boss' },
   { id: 'lvl10', n: 'Veteran', d: 'Complete level 10' }, { id: 'lvl30', n: 'Champion', d: 'Complete level 30' }, { id: 'rich', n: 'Rich', d: 'Hold 500 coins' },
-  { id: 'nova', n: 'Shockwave', d: 'Use the Nova ability' }, { id: 'elite', n: 'Elite hunter', d: 'Defeat a glowing elite' }, { id: 'arsenal', n: 'Arsenal', d: 'Own all 5 weapons' }, { id: 'e10', n: 'Endless 10', d: 'Reach wave 10 in Endless' }, { id: 'e20', n: 'Endless 20', d: 'Reach wave 20 in Endless' }, { id: 'e30', n: 'Endless 30', d: 'Reach wave 30 in Endless' }, { id: 'story', n: 'Core Keeper', d: 'Finish the story' }
+  { id: 'nova', n: 'Shockwave', d: 'Use the Nova ability' }, { id: 'elite', n: 'Elite hunter', d: 'Defeat a glowing elite' }, { id: 'arsenal', n: 'Arsenal', d: 'Own all 5 weapons' }, { id: 'e10', n: 'Endless 10', d: 'Reach wave 10 in Endless' }, { id: 'e20', n: 'Endless 20', d: 'Reach wave 20 in Endless' }, { id: 'e30', n: 'Endless 30', d: 'Reach wave 30 in Endless' }, { id: 'story', n: 'Keeper of the Core', d: 'Finish the story' }
 ];
-function saveMeta() { if (NET.shop) { const l = hostLink(); if (l) try { l.dc.send(JSON.stringify({ t: 'shop', m: meta, w: wallet })); } catch (_) {} return; } try { localStorage.setItem('tds_meta', JSON.stringify({ wallet, meta, ach, tut: tutStep >= 3 })); } catch (_) {} }
+function saveMeta() { try { localStorage.setItem('tds_meta', JSON.stringify({ wallet, meta, ach, tut: tutStep >= 3 })); } catch (_) {} }
 function award(id) {
   if (ach[id]) return;
   ach[id] = 1; toast = { text: 'Achievement: ' + ACH.find(a => a.id === id).n, until: performance.now() + 3500 };
@@ -1576,7 +1106,7 @@ function updateEBullets(dt) {
 }
 let nextNote = 0, noteI = 0;
 function music() {                                 // tiny procedural loop; speeds up and rises during boss fights
-  if (!actx || muted || paused || screen !== 'game' || state !== 'play') return;
+  if (!actx || muted || CG.sdkMuted || paused || screen !== 'game' || state !== 'play') return;
   const now = actx.currentTime, boss = enemies.some(e => e.type === 'mega' || e.type === 'boss'), bass = [55, 55, 82.4, 55, 65.4, 55, 98, 73.4];
   if (nextNote < now) nextNote = now + 0.05;
   while (nextNote < now + 0.25) {
@@ -1658,7 +1188,7 @@ function updatePickups(dt) {
   }
 }
 function blip(f, d, type) {                        // tiny synthesized UI / event sound, no asset needed
-  if (!actx || muted) return;
+  if (!actx || muted || CG.sdkMuted) return;
   const o = actx.createOscillator(), g = actx.createGain(), n = actx.currentTime;
   o.type = type || 'square'; o.frequency.value = f;
   g.gain.setValueAtTime(0.06, n); g.gain.exponentialRampToValueAtTime(0.0001, n + d);
@@ -1747,7 +1277,7 @@ function updatePlayer(dt) {
   player.inv = Math.max(0, player.inv - dt);
   if (moving) player.ld = { x: jx / len, y: jy / len };
   if ((held.has('ShiftLeft') || held.has('ShiftRight') || stick.dash || padDash) && player.dashCd <= 0) {   // dash: short burst, invulnerable
-    player.dashT = story && st.drift ? 0.24 : 0.15; player.dashCd = 1; blip(300, 0.1, 'sawtooth'); if (tutStep === 2) { tutStep = 3; saveMeta(); } player.dx = moving ? jx / len : (player.ld ? player.ld.x : 1); player.dy = moving ? jy / len : (player.ld ? player.ld.y : 0);
+    player.dashT = story && st.drift ? 0.24 : 0.15; player.dashCd = 1; blip(300, 0.1, 'sawtooth'); if (tutStep === 2) { tutStep = 3; saveMeta(); toast = { text: 'Nice! Clear every wave to beat the level', until: performance.now() + 4200 }; } player.dx = moving ? jx / len : (player.ld ? player.ld.x : 1); player.dy = moving ? jy / len : (player.ld ? player.ld.y : 0);
   }
   if (player.dashT > 0) { player.dashT -= dt; vx = player.dx * 900; vy = player.dy * 900; }
 
@@ -2048,7 +1578,6 @@ function drawPlayer() {
   ctx.save();
   if (player.inv > 0 && Math.floor(player.inv * 16) % 2 === 0) ctx.globalAlpha = 0.35;   // blink while invulnerable
   ctx.translate(player.x, player.y);
-  if (PVP.on) { ctx.beginPath(); ctx.arc(0, 0, 26, 0, 7); ctx.lineWidth = 3; ctx.strokeStyle = TEAMC[teamOf(player)]; ctx.stroke(); }
   ctx.save();
   ctx.scale(player.sx, player.sy);
   const sk = SKINS[player.sk !== undefined ? player.sk : meta.skin].c;
@@ -2098,7 +1627,7 @@ function drawOverlay() {
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = COLOR.ground;
   ctx.font = '700 52px ' + UI_FONT;
-  ctx.fillText('Top Down Shooter', W / 2, 238);
+  ctx.fillText('Shooter 2D', W / 2, 238);
   ctx.fillStyle = COLOR.gun;
   ctx.font = '600 24px ' + UI_FONT;
   ctx.fillText(started ? 'Paused. Click to continue' : 'Click to play', W / 2, 288);
@@ -2115,10 +1644,10 @@ function render() {
   ui = []; hotAny = false;
   Z = settings.mode === 'phone' && settings.zoom && screen === 'game' ? 1.35 : 1;
   zcx = Z > 1 ? clamp(player.x, W / (2 * Z), W - W / (2 * Z)) : W / 2; zcy = Z > 1 ? clamp(player.y, H / (2 * Z), H - H / (2 * Z)) : H / 2;
-  if (['menu', 'levels', 'shop', 'ach', 'story', 'online', 'rooms'].includes(screen) || (screen === 'settings' && settingsFrom === 'menu')) {
+  if (['menu', 'levels', 'shop', 'ach', 'story'].includes(screen) || (screen === 'settings' && settingsFrom === 'menu')) {
     drawMenuBg();
     drawAtmos();
-    if (screen === 'menu') drawMenu(); else if (screen === 'levels') drawLevels(); else if (screen === 'shop') drawShop(); else if (screen === 'story') drawStoryMenu(); else if (screen === 'online') drawOnline(); else if (screen === 'rooms') drawRooms(); else if (screen === 'ach') drawAch(); else if (screen === 'board') drawBoard(); else if (screen === 'charms') drawCharms(); else drawSettings();
+    if (screen === 'menu') drawMenu(); else if (screen === 'levels') drawLevels(); else if (screen === 'shop') drawShop(); else if (screen === 'story') drawStoryMenu(); else if (screen === 'ach') drawAch(); else if (screen === 'charms') drawCharms(); else drawSettings();
     finishUI();
     return;
   }
@@ -2177,13 +1706,13 @@ function render() {
   if (player.hp === 1 && state === 'play') { ctx.fillStyle = 'rgba(155,34,38,' + (0.1 + 0.08 * Math.sin(performance.now() / 180)) + ')'; ctx.fillRect(0, 0, W, H); }
   if (flash > 0) { ctx.fillStyle = 'rgba(155,34,38,' + flash * 0.6 + ')'; ctx.fillRect(0, 0, W, H); }
   drawHUD(); drawTut(); if (story) drawStoryHud();
-  if (NET.client && state !== 'play') drawWait(); else if (state === 'over') drawGameOver(); else if (state === 'clear') drawClear(); else if (state === 'upgrade') drawUpgrade(); else if (state === 'sclear') drawStoryClear(); else if (state === 'ending') drawEnding();
+  if (state === 'over') drawGameOver(); else if (state === 'clear') drawClear(); else if (state === 'upgrade') drawUpgrade(); else if (state === 'sclear') drawStoryClear(); else if (state === 'ending') drawEnding();
   if (screen === 'settings') drawSettings(); else if (paused) drawPause();
   drawTouchUI();
   finishUI();
 }
 
-const BUILD = 'build 14 - firebase signaling';
+const BUILD = 'Shooter 2D - crazygames build 1';
 function finishUI() {
   if (screen === 'menu') { ctx.font = '12px ' + UI_FONT; ctx.fillStyle = 'rgba(233,216,166,0.4)'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText(BUILD, 14, H - 12); }
   if (toast && performance.now() < toast.until) {
@@ -2221,15 +1750,14 @@ function drawMenuBg() {
 }
 function drawMenu() {
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = COLOR.ground; ctx.font = '800 72px ' + UI_FONT; ctx.fillText('Top Down Shooter', W / 2, 150);
+  ctx.fillStyle = COLOR.ground; ctx.font = '800 72px ' + UI_FONT; ctx.fillText('Shooter 2D', W / 2, 150);
   ctx.fillStyle = COLOR.gun; ctx.font = '21px ' + UI_FONT; ctx.fillText('Hold the arena. Survive every wave.', W / 2, 192);
-  button('Story mode', W / 2, 236, 340, 44, openStory, 'primary');
-  button('Arcade', W / 2, 288, 340, 44, () => { screen = 'levels'; }, 'primary'); button('Endless', W / 2 + 255, 288, 130, 44, startEndless);
-  button('Online', W / 2, 340, 340, 44, openOnline, 'primary');
-  button('Daily challenge' + (dailyBest ? '  ·  ' + dailyBest : ''), W / 2, 392, 340, 44, startDaily); button('Scores', W / 2 + 255, 392, 130, 44, openBoard);
-  button('Shop  ·  ' + wallet + ' coins', W / 2, 444, 340, 44, () => { screen = 'shop'; });
-  button('Achievements  ' + Object.keys(ach).length + '/' + ACH.length, W / 2, 496, 340, 44, () => { screen = 'ach'; });
-  button('Settings', W / 2, 548, 340, 44, openSettings);
+  button('Story mode', W / 2, 244, 340, 46, openStory, 'primary');
+  button('Arcade', W / 2, 298, 340, 46, () => { screen = 'levels'; }, 'primary'); button('Endless', W / 2 + 255, 298, 130, 46, startEndless);
+  button('Daily challenge' + (dailyBest ? '  ·  ' + dailyBest : ''), W / 2, 352, 340, 46, startDaily);
+  button('Shop  ·  ' + wallet + ' coins', W / 2, 406, 340, 46, () => { screen = 'shop'; });
+  button('Achievements  ' + Object.keys(ach).length + '/' + ACH.length, W / 2, 460, 340, 46, () => { screen = 'ach'; });
+  button('Settings', W / 2, 514, 340, 46, openSettings);
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = 'rgba(233,216,166,0.6)'; ctx.font = '16px ' + UI_FONT;
   ctx.fillText('Controls: ' + (settings.mode === 'pc' ? 'Computer' : 'Phone') + (best ? '     Best score: ' + best : '') + (bestEndless ? '     Endless: wave ' + bestEndless : ''), W / 2, 616);
   rr(36, 250, 300, 170, 16); ctx.fillStyle = 'rgba(0,31,44,0.85)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(10,147,148,0.5)'; ctx.stroke();
@@ -2323,13 +1851,10 @@ function drawSettings() {
   ['Easy', 'Normal', 'Hard'].forEach((n, i) => button(n, W / 2 + (i - 1) * 170, 332, 160, 54, diff(i), settings.diff === i ? 'on' : ''));
   button('Sound: ' + (muted ? 'Off' : 'On'), W / 2 - 170, 410, 160, 54, () => { muted = !muted; saveSettings(); }, muted ? '' : 'on');
   button('Shake: ' + (settings.shake ? 'On' : 'Off'), W / 2, 410, 160, 54, () => { settings.shake = !settings.shake; saveSettings(); }, settings.shake ? 'on' : '');
-  button('Look: ' + (hk() ? 'Hollow' : 'Classic'), W / 2 + 170, 410, 160, 54, () => { settings.look = hk() ? 'classic' : 'hollow'; saveSettings(); }, hk() ? 'on' : '');
-  button('Fullscreen', W / 2 - 170, 482, 160, 54, () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (_) {} });
-  button(settings.lang === 'ar' ? 'العربية' : 'English', W / 2, 482, 160, 54, () => { settings.lang = settings.lang === 'ar' ? 'en' : 'ar'; saveSettings(); }, 'on');
-  button('Music: ' + Math.round(settings.music * 100) + '%', W / 2 + 170, 482, 160, 54, () => { settings.music = settings.music > 0.6 ? 0.5 : settings.music > 0.1 ? 0 : 1; saveSettings(); }, settings.music ? 'on' : '');
-  button('Export save', W / 2 - 170, 560, 160, 54, exportSave);
-  button('Back', W / 2, 560, 160, 54, () => { screen = settingsFrom === 'menu' ? 'menu' : 'game'; }, 'primary');
-  button('Import save', W / 2 + 170, 560, 160, 54, importSave);
+  button('Music: ' + Math.round(settings.music * 100) + '%', W / 2 + 170, 410, 160, 54, () => { settings.music = settings.music > 0.6 ? 0.5 : settings.music > 0.1 ? 0 : 1; saveSettings(); }, settings.music ? 'on' : '');
+  button('Export save', W / 2 - 170, 496, 160, 54, exportSave);
+  button('Back', W / 2, 496, 160, 54, () => { screen = settingsFrom === 'menu' ? 'menu' : 'game'; }, 'primary');
+  button('Import save', W / 2 + 170, 496, 160, 54, importSave);
 }
 function drawClear() {
   ctx.fillStyle = 'rgba(0,18,25,0.85)'; ctx.fillRect(0, 0, W, H);
@@ -2375,7 +1900,7 @@ function drawPause() {
   button('Resume', W / 2, 300, 300, 62, () => setPaused(false), 'primary');
   button('Settings', W / 2, 378, 300, 62, openSettings);
   button('Main menu', W / 2, 456, 300, 62, goMenu);
-  if (story && !NET.client) button('Charms', W / 2, 534, 300, 62, () => { screen = 'charms'; });
+  if (story) button('Charms', W / 2, 534, 300, 62, () => { screen = 'charms'; });
 }
 function drawTouchUI() {
   if (settings.mode !== 'phone' || screen !== 'game' || paused || state !== 'play') return;
@@ -2430,7 +1955,7 @@ function drawGameOver() {
   ctx.fillText('Score ' + score + '   Best ' + best + '   Wave ' + wave, W / 2, 312);
   ctx.font = '18px ' + UI_FONT; ctx.fillText('Kills ' + stats.kills + '   Time ' + fmt(stats.time), W / 2, 346);
   ctx.fillStyle = 'rgba(233,216,166,0.8)'; ctx.font = '20px ' + UI_FONT;
-  if (overT > 0.6) { button('Play again', W / 2, 410, 300, 60, reset, 'primary'); button('Main menu', W / 2, 488, 300, 60, goMenu); button('Share score', W / 2, 566, 300, 56, share); if (SIG && score > 0 && !NET.on) button(SB.posted ? 'Score posted' : 'Post to leaderboard', W / 2 + 230, 410, 230, 60, sbPost, SB.posted ? 'on' : ''); }
+  if (overT > 0.6) { button('Play again', W / 2, 410, 300, 60, reset, 'primary'); button('Main menu', W / 2, 488, 300, 60, goMenu); button('Share score', W / 2, 566, 300, 56, share); }
 }
 
 /* ------------------------------- main loop --------------------------- */
@@ -2438,25 +1963,19 @@ misLoad();
 try { const dv = JSON.parse(localStorage.getItem('tds_daily') || '{}'); dailyBest = dv.d === daySeed() ? dv.s | 0 : 0; } catch (_) {}
 try { best = +localStorage.getItem('tds_best') || 0; unlocked = Math.max(1, +localStorage.getItem('tds_unlocked') || 1); } catch (_) {}
 try { const m = JSON.parse(localStorage.getItem('tds_meta')); if (m) { wallet = m.wallet | 0; Object.assign(meta, m.meta); Object.assign(ach, m.ach); tutStep = m.tut ? 3 : 0; } } catch (_) {}
-try { const s = JSON.parse(localStorage.getItem('tds_settings')); if (s) { if (s.mode) settings.mode = s.mode; settings.shake = s.shake !== false; settings.diff = s.diff == null ? 1 : s.diff; settings.lang = s.lang || 'en'; settings.look = s.lookv2 || 'classic'; settings.zoom = s.zoom !== false; settings.music = s.music == null ? 1 : s.music; muted = !!s.muted; } } catch (_) {}
-document.getElementById('playNow').addEventListener('click', () => {
-  document.getElementById('guide').hidden = true;
-  if (!window.matchMedia('(orientation: portrait) and (pointer: coarse)').matches) canvas.focus({preventScroll:true});
-  else document.getElementById('rotfs').focus({preventScroll:true});
-});
-if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
-  navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
-  let reloaded = false; navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
-}
+try { const s = JSON.parse(localStorage.getItem('tds_settings')); if (s) { if (s.mode) settings.mode = s.mode; settings.shake = s.shake !== false; settings.diff = s.diff == null ? 1 : s.diff; settings.lang = 'en'; settings.look = 'hollow'; settings.zoom = s.zoom !== false; settings.music = s.music == null ? 1 : s.music; muted = !!s.muted; } } catch (_) {}
+// CrazyGames: players land straight in the first wave, no menu click needed.
+startGame(0);
+if (CG.ready) CG.ready.then(() => { try { if (CG.sdk && CG.sdk.environment !== 'disabled') CG.sdk.game.loadingStop(); } catch (_) {} });
 let last = performance.now();
 function tick(now) {
   window.__tdsFrames = (window.__tdsFrames | 0) + 1;  // boot watchdog heartbeat
   const dt = clamp((now - last) / 1000, 0, 0.05);   // clamp so a lag spike or tab switch can't teleport things
   last = now;
-  if (NET.client) clientUpdate(dt); else if (!paused) update(dt);
-  if (NET.on) netTick();
+  if (!paused) update(dt);
   music();
   render();
+  cgSync();
 }
 function frame(now) {
   requestAnimationFrame(frame);                      // schedule first, so one runtime error can never freeze the whole game
